@@ -61,6 +61,12 @@ type Blocker struct {
 	// redirect to this URL instead of the status/body/headers response.
 	RedirectURL string `json:"redirect_url,omitempty"`
 
+	// Abort, when true, immediately closes the connection without writing an
+	// HTTP response (matching Caddy's static_response abort behavior via
+	// panic(http.ErrAbortHandler)). Takes precedence over redirect_url and
+	// response_status/body/headers.
+	Abort bool `json:"abort,omitempty"`
+
 	// --- Compiled HTTP-specific state (set by Provision, not exported) ---
 	trustedCIDRs []*net.IPNet
 	trustedIPs   []net.IP
@@ -159,9 +165,14 @@ func (b *Blocker) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 }
 
 // writeBlockResponse writes the configured block response to w.
-// If RedirectURL is set, it issues a 302. Otherwise it writes the configured
-// status code, headers, and body.
+// If Abort is true, it panics with http.ErrAbortHandler so Caddy closes the
+// connection immediately without writing a response. If RedirectURL is set, it
+// issues a 302. Otherwise it writes the configured status code, headers, and body.
 func (b *Blocker) writeBlockResponse(w http.ResponseWriter, r *http.Request) {
+	if b.Abort {
+		panic(http.ErrAbortHandler)
+	}
+
 	if b.RedirectURL != "" {
 		http.Redirect(w, r, b.RedirectURL, http.StatusFound)
 		return

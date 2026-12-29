@@ -254,3 +254,66 @@ func TestServeHTTP_asnBlockWithIPAllowException(t *testing.T) {
 		t.Error("want allow rule to win over block_asn for 1.2.3.4")
 	}
 }
+
+func TestServeHTTP_abort(t *testing.T) {
+	b := &Blocker{
+		Abort:          true,
+		RedirectURL:    "https://example.com/blocked",
+		ResponseStatus: 451,
+		ResponseBody:   "Blocked",
+	}
+	b.blockIPs = []net.IP{net.ParseIP("9.9.9.9")}
+
+	next := &nextHandler{}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "9.9.9.9:1234"
+	rec := httptest.NewRecorder()
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = b.ServeHTTP(rec, req, next)
+	}()
+
+	if recovered != http.ErrAbortHandler {
+		t.Fatalf("want panic(http.ErrAbortHandler), got %v", recovered)
+	}
+	if next.called {
+		t.Error("want next handler not called when aborted")
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("want empty body when aborted, got %q", rec.Body.String())
+	}
+}
+
+func TestServeHTTP_failClosed_abort(t *testing.T) {
+	b := &Blocker{
+		TrustedProxies: []string{"10.0.0.0/8"},
+		FailClosed:     true,
+		Abort:          true,
+	}
+	b.trustedIPs = nil
+	_, cidr, _ := net.ParseCIDR("10.0.0.0/8")
+	b.trustedCIDRs = []*net.IPNet{cidr}
+
+	next := &nextHandler{}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.1:1234"
+	rec := httptest.NewRecorder()
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = b.ServeHTTP(rec, req, next)
+	}()
+
+	if recovered != http.ErrAbortHandler {
+		t.Fatalf("want panic(http.ErrAbortHandler), got %v", recovered)
+	}
+	if next.called {
+		t.Error("want next handler not called when fail-closed aborted")
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("want empty body when fail-closed aborted, got %q", rec.Body.String())
+	}
+}
